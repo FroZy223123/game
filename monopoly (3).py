@@ -13,7 +13,6 @@
 import random
 import time
 import tkinter as tk
-from tkinter import messagebox
 
 # ---------------------------------------------------------------------------
 # Константы игры
@@ -296,6 +295,9 @@ class MonopolyGame:
     # ------------------------------------------------------------------
     def new_game(self):
         self.token += 1  # отменяем все отложенные вызовы прошлой игры
+        if getattr(self, "end_screen", None):
+            self.end_screen.close()   # убираем финальный экран, если он ещё показан
+            self.end_screen = None
         self.players = [Player("Вы", PLAYER_COLORS[0]),
                         Player("Бот", PLAYER_COLORS[1], is_bot=True)]
         self.board = build_board()
@@ -547,18 +549,20 @@ class MonopolyGame:
         self.phase = "over"
         self.log("=== Игра окончена. Победитель: %s ===" % winner.name, "final")
         self.update_ui()
-        self.schedule(300, self.show_result)
+        self.schedule(1200, self.show_result)
 
     def show_result(self):
-        lines = []
-        for p in self.players:
-            extra = " (банкрот)" if p.bankrupt else ""
-            lines.append("%s: %d$%s" % (p.name, p.money, extra))
-        messagebox.showinfo(
-            "Игра окончена",
-            "Победитель: %s\n\nИтоговые деньги:\n%s\n\n"
-            "Нажмите «Новая игра», чтобы сыграть снова."
-            % (self.winner.name, "\n".join(lines)))
+        """Финальный экран на 3 секунды, затем автоматически новая игра."""
+        won = self.winner is self.players[0]
+        summary = "Итог: " + ", ".join("%s: %d$" % (p.name, p.money)
+                                       for p in self.players)
+        self.end_screen = EndScreen(self.root, won, summary, self._after_end_screen,
+                                    duration=3000)
+
+    def _after_end_screen(self):
+        """Финальный экран закончился — начинаем заново."""
+        self.end_screen = None
+        self.new_game()
 
     # ------------------------------------------------------------------
     # Обновление интерфейса
@@ -695,6 +699,178 @@ class MonopolyGame:
                               outline="#ffb703", width=3)
             c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=pl.color,
                           outline="#222", width=1)
+
+
+# ---------------------------------------------------------------------------
+# Финальный экран: смайлик на 3 секунды
+# ---------------------------------------------------------------------------
+CONFETTI_COLORS = ["#e03131", "#1c7ed6", "#ffd43b", "#3FA34D", "#E07BB5",
+                   "#F28C28", "#5BC0EB"]
+
+
+class EndScreen:
+    """Накладывается поверх окна игры, через duration мс исчезает и вызывает on_done."""
+
+    def __init__(self, root, won, summary, on_done, duration=3000):
+        self.root = root
+        self.won = won
+        self.on_done = on_done
+        self.duration = duration / 1000.0
+        self.closed = False
+        self.rng = random.Random()
+        self.pieces = []                 # [id, vx, vy] — конфетти / капли
+        self.tick_no = 0
+
+        bg = "#1e3a2f" if won else "#2d3238"
+        self.canvas = tk.Canvas(root, bg=bg, highlightthickness=0)
+        self.canvas.place(x=0, y=0, relwidth=1, relheight=1)
+        root.update_idletasks()
+        self.w = self.canvas.winfo_width()
+        self.h = self.canvas.winfo_height()
+        if self.w < 50 or self.h < 50:   # на случай, если окно ещё не отрисовано
+            self.w, self.h = root.winfo_reqwidth(), root.winfo_reqheight()
+
+        self._draw(summary)
+        self.t0 = time.monotonic()
+        self.after_id = root.after(30, self._tick)
+
+    # --- рисование ---
+    def _draw(self, summary):
+        c, w, h = self.canvas, self.w, self.h
+        R = min(w * 0.2, h * 0.2)
+        cx, cy = w / 2, h * 0.36
+        if self.won:
+            self._poppers()
+        self._face(cx, cy, R, self.won)
+
+        size = -int(min(w * 0.07, 68))
+        text = "Вы выиграли!" if self.won else "Вы проиграли"
+        ty = cy + R + h * 0.12
+        color = "#ffd43b" if self.won else "#fdfdf5"
+        c.create_text(w / 2 + 3, ty + 3, text=text, font=("Arial", size, "bold"),
+                      fill="#0e1f18")
+        c.create_text(w / 2, ty, text=text, font=("Arial", size, "bold"), fill=color)
+        c.create_text(w / 2, ty + h * 0.1, text=summary, font=("Arial", -22),
+                      fill="#fdfdf5")
+        c.create_text(w / 2, h - 28, text="Новая игра начнётся автоматически…",
+                      font=("Arial", -18), fill="#adb5bd")
+
+    def _face(self, cx, cy, R, happy):
+        c = self.canvas
+        c.create_oval(cx - R, cy - R, cx + R, cy + R, fill="#ffd43b",
+                      outline="#b8860b", width=max(4, int(R / 18)))
+        ex, ey, er = R * 0.38, cy - R * 0.2, R * 0.11
+        for sx in (-1, 1):                                     # глаза
+            c.create_oval(cx + sx * ex - er, ey - er * 1.3, cx + sx * ex + er,
+                          ey + er * 1.3, fill="#222222", outline="")
+        lw = max(5, int(R * 0.08))
+        if happy:
+            for sx in (-1, 1):                                 # румяные щёки
+                c.create_oval(cx + sx * R * 0.62 - R * 0.13, cy + R * 0.1,
+                              cx + sx * R * 0.62 + R * 0.13, cy + R * 0.36,
+                              fill="#ff9aa2", outline="")
+            # открытая улыбка
+            c.create_arc(cx - R * 0.55, cy - R * 0.45, cx + R * 0.55, cy + R * 0.65,
+                         start=195, extent=150, style="chord", fill="#7a1f1f",
+                         outline="#222222", width=lw // 2 + 1)
+        else:
+            for sx in (-1, 1):                                 # грустные брови
+                c.create_line(cx + sx * R * 0.62, cy - R * 0.38, cx + sx * R * 0.2,
+                              cy - R * 0.52, fill="#222222", width=lw,
+                              capstyle="round")
+            # опущенные уголки рта
+            c.create_arc(cx - R * 0.45, cy + R * 0.3, cx + R * 0.45, cy + R * 1.2,
+                         start=25, extent=130, style="arc", outline="#222222",
+                         width=lw)
+            # слезинка
+            c.create_oval(cx - ex - er * 0.6, ey + er * 1.8, cx - ex + er * 0.6,
+                          ey + er * 4.2, fill="#5BC0EB", outline="#1c7ed6", width=2)
+
+    def _poppers(self):
+        """Две хлопушки по углам; из них вылетает конфетти."""
+        c, w, h = self.canvas, self.w, self.h
+        L, m = h * 0.2, h * 0.055
+        self.muzzles = []
+        for side in (-1, 1):                    # -1 слева, 1 справа
+            ax = w * 0.03 if side == -1 else w * 0.97
+            ay = h * 0.98
+            dx, dy = (0.7 if side == -1 else -0.7), -0.7   # направление выстрела
+            px, py = -dy, dx                                # перпендикуляр
+            mx, my = ax + dx * L, ay + dy * L
+            b = (mx + px * m, my + py * m)
+            cc = (mx - px * m, my - py * m)
+            c.create_polygon(ax, ay, b[0], b[1], cc[0], cc[1], fill="#e03131",
+                             outline="#7a1f1f", width=3)
+            for t in (0.3, 0.55, 0.8):          # полоски на хлопушке
+                qx, qy = ax + dx * L * t, ay + dy * L * t
+                c.create_line(qx + px * m * t, qy + py * m * t, qx - px * m * t,
+                              qy - py * m * t, fill="#ffd43b", width=4)
+            c.create_line(b[0], b[1], cc[0], cc[1], fill="#ffd43b", width=5)
+            self.muzzles.append((mx, my, side))
+
+    def _burst(self):
+        """Выстрел конфетти из обеих хлопушек."""
+        rng = self.rng
+        for mx, my, side in self.muzzles:
+            for _ in range(45):
+                vx = rng.uniform(2, 11) * (1 if side == -1 else -1)
+                vy = -rng.uniform(9, 20)
+                col = rng.choice(CONFETTI_COLORS)
+                s = rng.randint(6, 11)
+                item = self.canvas.create_rectangle(mx, my, mx + s, my + s + 3,
+                                                    fill=col, outline="")
+                self.pieces.append([item, vx, vy])
+
+    def _rain(self):
+        """Капли дождя на грустном экране."""
+        for _ in range(2):
+            x = self.rng.uniform(0, self.w)
+            item = self.canvas.create_oval(x, -12, x + 5, 2, fill="#5BC0EB",
+                                           outline="")
+            self.pieces.append([item, 0, 8])
+
+    # --- анимация и завершение ---
+    def _tick(self):
+        if self.closed:
+            return
+        if self.won and self.tick_no in (0, 35, 70):
+            self._burst()
+        if not self.won:
+            self._rain()
+        self.tick_no += 1
+        alive = []
+        for p in self.pieces:
+            item, vx, vy = p
+            self.canvas.move(item, vx, vy)
+            p[2] = vy + (0.5 if self.won else 0)       # гравитация для конфетти
+            p[1] = vx * 0.99
+            if self.canvas.coords(item)[1] > self.h + 20:
+                self.canvas.delete(item)
+            else:
+                alive.append(p)
+        self.pieces = alive
+        if time.monotonic() - self.t0 >= self.duration:
+            self.finish()
+        else:
+            self.after_id = self.root.after(30, self._tick)
+
+    def close(self):
+        """Убирает экран без запуска on_done."""
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.root.after_cancel(self.after_id)
+        except Exception:
+            pass
+        self.canvas.destroy()
+
+    def finish(self):
+        """Конец показа: убираем экран и запускаем новую игру."""
+        if self.closed:
+            return
+        self.close()
+        self.on_done()
 
 
 # ---------------------------------------------------------------------------

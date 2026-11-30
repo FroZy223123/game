@@ -11,6 +11,7 @@
 """
 
 import random
+import time
 import tkinter as tk
 from tkinter import messagebox
 
@@ -697,9 +698,218 @@ class MonopolyGame:
 
 
 # ---------------------------------------------------------------------------
+# Заставка «Добро пожаловать!»
+# ---------------------------------------------------------------------------
+P = 8          # размер одного «пикселя» картинки на экране
+GW, GH = 112, 65   # размер картинки в «пикселях» (112*8 = 896, 65*8 = 520)
+BASE = 46      # линия земли, на которой стоят здания
+
+# Цвета из игры
+BUILD_COLORS = ["#1c7ed6", "#D64545", "#F28C28", "#F2C94C", "#2F4B9B",
+                "#E07BB5", "#5BC0EB", "#3FA34D"]
+
+
+def shade(color, k):
+    """Делает цвет темнее (k < 1) или светлее (k > 1)."""
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return "#%02x%02x%02x" % (min(255, int(r * k)), min(255, int(g * k)),
+                              min(255, int(b * k)))
+
+
+class SplashScreen:
+    """Показывает заставку ~3 секунды (или до клика мышью), затем вызывает on_done."""
+
+    def __init__(self, root, on_done, duration=3000):
+        self.root = root
+        self.on_done = on_done
+        self.duration = duration / 1000.0
+        self.finished = False
+        self.rng = random.Random(7)       # фиксированный «рисунок» города
+        self.cars = []                    # (тег, скорость в пикселях за такт)
+
+        w, h = GW * P, GH * P
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2),
+                                       max(0, (sh - h) // 2 - 20)))
+        self.canvas = tk.Canvas(root, width=w, height=h, highlightthickness=0,
+                                bg="#1e3a2f")
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", self.finish)   # клик — пропустить
+
+        self._draw_scene()
+        self._draw_title()
+        self.t0 = time.monotonic()
+        self.after_id = root.after(30, self._tick)
+
+    # --- рисование ---
+    def _r(self, x, y, w, h, color, tag=None):
+        """Прямоугольник в координатах «пикселей» картинки."""
+        self.canvas.create_rectangle(x * P, y * P, (x + w) * P, (y + h) * P,
+                                     fill=color, outline="",
+                                     tags=(tag,) if tag else ())
+
+    def _building(self, x, w, h, col):
+        r, rng = self._r, self.rng
+        r(x, BASE - h, w, h, col)
+        r(x - 1, BASE - h - 1, w + 2, 1, shade(col, 0.7))        # крыша
+        for wy in range(BASE - h + 3, BASE - 5, 4):               # окна
+            for wx in range(x + 2, x + w - 2, 3):
+                lit = rng.random() < 0.6
+                r(wx, wy, 2, 2, "#ffd43b" if lit else shade(col, 0.55))
+        r(x + w // 2 - 1, BASE - 3, 2, 3, "#5a3a1a")              # дверь
+
+    def _tree(self, x):
+        r = self._r
+        b = BASE + 2
+        r(x + 1, b - 4, 2, 4, "#8B5A2B")                           # ствол
+        r(x - 1, b - 9, 6, 5, "#2b8a3e")                           # крона
+        r(x, b - 11, 4, 2, "#3FA34D")
+        r(x, b - 9, 2, 2, "#69c46d")
+
+    def _pump(self, x):
+        r = self._r
+        r(x, BASE - 10, 9, 1, "#fdfdf5")                           # навес заправки
+        r(x, BASE - 9, 1, 9, "#cfcfcf")
+        r(x + 8, BASE - 9, 1, 9, "#cfcfcf")
+        r(x + 3, BASE - 6, 3, 6, "#e03131")                        # колонка
+        r(x + 3, BASE - 5, 3, 2, "#fdfdf5")
+        r(x + 6, BASE - 4, 1, 3, "#111111")                        # шланг
+
+    def _car(self, x, y, color, tag):
+        r = self._r
+        r(x + 3, y, 6, 2, color, tag)                              # кабина
+        r(x + 4, y, 4, 1, "#bfe3ff", tag)                          # окно
+        r(x, y + 2, 12, 3, color, tag)                             # кузов
+        r(x + 1, y + 4, 3, 2, "#111111", tag)                      # колёса
+        r(x + 8, y + 4, 3, 2, "#111111", tag)
+        r(x + 11, y + 2, 1, 1, "#ffd43b", tag)                     # фара
+
+    def _draw_scene(self):
+        r, rng = self._r, self.rng
+        # Небо полосами (цвета игры)
+        for y0, y1, col in ((0, 10, "#102a20"), (10, 20, "#17382b"),
+                            (20, 30, "#1e3a2f"), (30, 38, "#2b5a43"),
+                            (38, BASE, "#3a7a58")):
+            r(0, y0, GW, y1 - y0, col)
+        for _ in range(28):                                        # звёзды
+            r(rng.randint(0, GW - 1), rng.randint(0, 22), 1, 1,
+              rng.choice(["#fdfdf5", "#ffd43b"]))
+        for dy in range(-4, 5):                                    # луна
+            half = int(round((16 - dy * dy) ** 0.5))
+            r(104 - half, 9 + dy, 2 * half + 1, 1, "#ffd43b")
+
+        x = 0                                                      # дальние дома
+        while x < GW:
+            w, h = rng.randint(8, 13), rng.randint(14, 24)
+            r(x, BASE - h, w, h, "#244b3a")
+            for wy in range(BASE - h + 2, BASE - 2, 4):
+                for wx in range(x + 2, x + w - 2, 3):
+                    if rng.random() < 0.35:
+                        r(wx, wy, 1, 2, "#d9b93e")
+            x += w
+
+        gaps = []                                                  # ближние дома
+        x, i = 1, 0
+        while x < GW - 14:
+            w, h = rng.randint(11, 15), rng.randint(12, 22)
+            w = min(w, GW - x)
+            self._building(x, w, h, rng.choice(BUILD_COLORS))
+            x += w
+            gap = 9 if i == 3 else 5
+            gaps.append((x, i == 3))
+            x += gap
+            i += 1
+
+        r(0, BASE, GW, 3, "#bdbdbd")                               # тротуар
+        r(0, BASE + 2, GW, 1, "#8e8e8e")
+        for gx, is_pump in gaps:                                   # деревья и заправка
+            if is_pump:
+                self._pump(gx)
+            else:
+                self._tree(gx + 1)
+
+        r(0, BASE + 3, GW, 12, "#2d3238")                          # дорога
+        for dx in range(0, GW, 8):
+            r(dx, 55, 4, 1, "#fdfdf5")
+        r(0, 61, GW, 4, "#2b8a3e")                                 # трава снизу
+        r(0, 61, GW, 1, "#1f6b2e")
+
+        # Машины: (x, y, цвет, скорость px за такт)
+        specs = [(-14, 49, "#e03131", 5), (114, 54, "#1c7ed6", -5),
+                 (-45, 49, "#ffd43b", 5), (150, 54, "#fdfdf5", -5)]
+        for n, (cx, cy, col, speed) in enumerate(specs):
+            tag = "car%d" % n
+            self._car(cx, cy, col, tag)
+            self.cars.append((tag, speed))
+
+    def _draw_title(self):
+        c = self.canvas
+        cx = GW * P // 2
+        c.create_rectangle(14 * P, 5 * P, 98 * P, 21 * P, fill="#1e3a2f",
+                           outline="#ffd43b", width=4)
+        c.create_rectangle(14 * P + 8, 5 * P + 8, 98 * P - 8, 21 * P - 8,
+                           outline="#fdfdf5", width=1)
+        c.create_text(cx + 3, 10 * P + 3, text="Добро пожаловать!",
+                      font=("Arial", -54, "bold"), fill="#0e1f18")
+        c.create_text(cx, 10 * P, text="Добро пожаловать!",
+                      font=("Arial", -54, "bold"), fill="#fdfdf5")
+        c.create_text(cx, 17 * P, text="МОНОПОЛИЯ",
+                      font=("Arial", -26, "bold"), fill="#ffd43b")
+        # Полоса загрузки
+        self.bar_x0, self.bar_y0 = cx - 180, 61 * P + 14
+        self.bar_w, self.bar_h = 360, 16
+        c.create_text(cx, self.bar_y0 - 14, text="Загрузка игры…",
+                      font=("Arial", -18), fill="#fdfdf5")
+        c.create_rectangle(self.bar_x0, self.bar_y0, self.bar_x0 + self.bar_w,
+                           self.bar_y0 + self.bar_h, fill="#102a20",
+                           outline="#fdfdf5", width=2)
+        self.bar_fill = c.create_rectangle(self.bar_x0 + 3, self.bar_y0 + 3,
+                                           self.bar_x0 + 3, self.bar_y0 + self.bar_h - 3,
+                                           fill="#ffd43b", outline="")
+
+    # --- анимация и завершение ---
+    def _tick(self):
+        if self.finished:
+            return
+        for tag, speed in self.cars:
+            self.canvas.move(tag, speed, 0)
+        frac = min(1.0, (time.monotonic() - self.t0) / self.duration)
+        self.canvas.coords(self.bar_fill, self.bar_x0 + 3, self.bar_y0 + 3,
+                           self.bar_x0 + 3 + int((self.bar_w - 6) * frac),
+                           self.bar_y0 + self.bar_h - 3)
+        if frac >= 1.0:
+            self.finish()
+        else:
+            self.after_id = self.root.after(30, self._tick)
+
+    def finish(self, event=None):
+        """Закрывает заставку и запускает игру (срабатывает один раз)."""
+        if self.finished:
+            return
+        self.finished = True
+        try:
+            self.root.after_cancel(self.after_id)
+        except Exception:
+            pass
+        self.canvas.destroy()
+        self.root.geometry("")            # окно снова подстраивается под игру
+        self.on_done()
+
+
+# ---------------------------------------------------------------------------
 def main():
     root = tk.Tk()
-    MonopolyGame(root)
+    root.title("Монополия")
+
+    def start_game():
+        """Запуск игры после заставки и центрирование окна."""
+        MonopolyGame(root)
+        root.update_idletasks()
+        w, h = root.winfo_reqwidth(), root.winfo_reqheight()
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry("+%d+%d" % (max(0, (sw - w) // 2), max(0, (sh - h) // 2 - 20)))
+
+    SplashScreen(root, start_game, duration=3000)   # заставка ~3 секунды
     root.mainloop()
 
 

@@ -19,7 +19,8 @@ from tkinter import messagebox
 # ---------------------------------------------------------------------------
 BOARD_SIZE = 7            # сетка 7x7
 N_CELLS = 24              # клеток по периметру: 7 + 6 + 6 + 5
-CELL = 88                 # размер клетки в пикселях
+CELL = 100                # минимальный размер клетки в пикселях
+CELL_MAX = 140            # максимальный размер клетки (на больших экранах)
 START_MONEY = 1500        # стартовый капитал
 PASS_START_BONUS = 200    # бонус за проход через «Старт»
 TREASURE_BONUS = 500      # награда за сокровище
@@ -156,17 +157,26 @@ class MonopolyGame:
         self._build_ui()
         self.new_game()
 
+    def _pick_cell_size(self):
+        """Размер клетки подбирается под высоту экрана: чем больше экран, тем крупнее поле."""
+        try:
+            h = self.root.winfo_screenheight()
+        except tk.TclError:
+            h = 800
+        return max(CELL, min(CELL_MAX, (h - 90) // BOARD_SIZE))
+
     # ------------------------------------------------------------------
     # Построение интерфейса
     # ------------------------------------------------------------------
     def _build_ui(self):
+        self.cell = self._pick_cell_size()
         main = tk.Frame(self.root, padx=8, pady=8)
         main.pack()
 
         # Левая часть — поле
         self.canvas = tk.Canvas(
-            main, width=BOARD_SIZE * CELL, height=BOARD_SIZE * CELL,
-            bg="white", highlightthickness=1, highlightbackground="#444")
+            main, width=BOARD_SIZE * self.cell, height=BOARD_SIZE * self.cell,
+            bg="#1e3a2f", highlightthickness=0)
         self.canvas.grid(row=0, column=0, sticky="n")
 
         # Правая часть — управление
@@ -181,18 +191,25 @@ class MonopolyGame:
 
         btns = tk.Frame(right)
         btns.pack(fill="x", pady=6)
-        self.roll_btn = tk.Button(btns, text="Бросить кубик", width=18,
-                                  command=self.on_roll)
-        self.buy_btn = tk.Button(btns, text="Купить недвижимость", width=18,
-                                 command=self.on_buy)
-        self.end_btn = tk.Button(btns, text="Закончить ход", width=18,
-                                 command=self.on_end)
-        self.new_btn = tk.Button(btns, text="Новая игра", width=18,
-                                 command=self.new_game)
-        self.roll_btn.grid(row=0, column=0, padx=2, pady=2)
-        self.buy_btn.grid(row=0, column=1, padx=2, pady=2)
-        self.end_btn.grid(row=1, column=0, padx=2, pady=2)
-        self.new_btn.grid(row=1, column=1, padx=2, pady=2)
+        # Крупные кнопки-«квадраты»: текст переносится на вторую строку и
+        # целиком помещается внутри кнопки
+        style = dict(width=14, height=3, font=("Arial", 12, "bold"),
+                     wraplength=150, bd=3, relief="raised", cursor="hand2",
+                     fg="white", activeforeground="white",
+                     disabledforeground="#dee2e6")
+        self.roll_btn = tk.Button(btns, text="Бросить\nкубик", command=self.on_roll,
+                                  bg="#2b8a3e", activebackground="#37b24d", **style)
+        self.buy_btn = tk.Button(btns, text="Купить\nнедвижимость",
+                                 command=self.on_buy, bg="#1c7ed6",
+                                 activebackground="#339af0", **style)
+        self.end_btn = tk.Button(btns, text="Закончить\nход", command=self.on_end,
+                                 bg="#e8590c", activebackground="#fd7e14", **style)
+        self.new_btn = tk.Button(btns, text="Новая\nигра", command=self.new_game,
+                                 bg="#495057", activebackground="#6c757d", **style)
+        self.roll_btn.grid(row=0, column=0, padx=4, pady=4)
+        self.buy_btn.grid(row=0, column=1, padx=4, pady=4)
+        self.end_btn.grid(row=1, column=0, padx=4, pady=4)
+        self.new_btn.grid(row=1, column=1, padx=4, pady=4)
 
         # Статус игроков
         self.status = []
@@ -590,84 +607,92 @@ class MonopolyGame:
     # ------------------------------------------------------------------
     def redraw(self):
         c = self.canvas
+        cs = self.cell                 # размер клетки (зависит от экрана)
+        s = cs / 100.0                 # коэффициент масштаба шрифтов
+
+        def fnt(size, bold=False):
+            """Шрифт, масштабируемый под размер клетки (чтобы текст влезал)."""
+            return ("Arial", max(7, int(round(size * s))), "bold" if bold else "normal")
+
         c.delete("all")
+        mid = BOARD_SIZE * cs / 2
 
         # Центр поля
-        c.create_rectangle(CELL, CELL, (BOARD_SIZE - 1) * CELL,
-                           (BOARD_SIZE - 1) * CELL, fill="#e8f1e4", outline="")
-        mid = BOARD_SIZE * CELL / 2
-        c.create_text(mid, mid - 150, text="МОНОПОЛИЯ", font=("Arial", 26, "bold"),
+        c.create_rectangle(cs + 4, cs + 4, (BOARD_SIZE - 1) * cs - 4,
+                           (BOARD_SIZE - 1) * cs - 4, fill="#e8f1e4",
+                           outline="#b7d3b0", width=2)
+        c.create_text(mid, mid - 1.7 * cs, text="МОНОПОЛИЯ", font=fnt(30, True),
                       fill="#2b8a3e")
-        c.create_text(mid, mid - 105, text="Круг %d" % self.round,
-                      font=("Arial", 13), fill="#495057")
+        c.create_text(mid, mid - 1.2 * cs, text="Круг %d" % self.round,
+                      font=fnt(14), fill="#495057")
         # Кубик
-        c.create_rectangle(mid - 36, mid - 70, mid + 36, mid + 2, fill="white",
-                           outline="#333", width=2)
-        c.create_text(mid, mid - 34,
+        c.create_rectangle(mid - 0.4 * cs, mid - 0.85 * cs, mid + 0.4 * cs,
+                           mid - 0.05 * cs, fill="white", outline="#333", width=2)
+        c.create_text(mid, mid - 0.45 * cs,
                       text=str(self.last_dice) if self.last_dice else "–",
-                      font=("Arial", 34, "bold"), fill="#222")
+                      font=fnt(38, True), fill="#222")
         if self.crisis_active:
-            c.create_text(mid, mid + 50, text="ФИНАНСОВЫЙ КРИЗИС\nаренда −50%",
-                          font=("Arial", 13, "bold"), fill="#c92a2a",
-                          justify="center")
+            c.create_text(mid, mid + 0.6 * cs, text="ФИНАНСОВЫЙ КРИЗИС\nаренда −50%",
+                          font=fnt(14, True), fill="#c92a2a", justify="center")
         if self.treasure_pos is not None:
             t = self.board[self.treasure_pos].name
-            c.create_text(mid, mid + 110, text="★ Сокровище: «%s»" % t,
-                          font=("Arial", 10), fill="#b8860b", width=300,
+            c.create_text(mid, mid + 1.3 * cs, text="★ Сокровище: «%s»" % t,
+                          font=fnt(11), fill="#b8860b", width=3.6 * cs,
                           justify="center")
         else:
-            c.create_text(mid, mid + 110, text="Сокровище уже найдено",
-                          font=("Arial", 10), fill="#868e96")
+            c.create_text(mid, mid + 1.3 * cs, text="Сокровище уже найдено",
+                          font=fnt(11), fill="#868e96")
 
         subtitles = {"start": "+%d$ за круг" % PASS_START_BONUS,
-                     "jail": "пропуск хода", "rest": "отдых", "event": "?"}
+                     "jail": "пропуск хода", "rest": "отдых", "event": "случайное\nсобытие"}
 
         for cell in self.board:
             row, col = grid_pos(cell.index)
-            x, y = col * CELL, row * CELL
+            x, y = col * cs, row * cs
             owner = cell.owner
-            c.create_rectangle(x + 2, y + 2, x + CELL - 2, y + CELL - 2,
+            c.create_rectangle(x + 3, y + 3, x + cs - 3, y + cs - 3,
                                fill=KIND_COLORS[cell.kind],
-                               outline=owner.color if owner else "#555",
-                               width=4 if owner else 1)
+                               outline=owner.color if owner else "#4a5568",
+                               width=max(3, int(4 * s)) if owner else 1)
             if cell.is_property:
                 # Цветная полоса группы, название, цена, аренда
-                c.create_rectangle(x + 6, y + 6, x + CELL - 6, y + 20,
+                c.create_rectangle(x + 9, y + 9, x + cs - 9, y + 0.27 * cs,
                                    fill=cell.color, outline="#333")
-                c.create_text(x + CELL / 2, y + 33, text=cell.name,
-                              font=("Arial", 8, "bold"), width=CELL - 14,
-                              justify="center")
-                rent_txt = "аренда %d$" % self.rent_for(cell)
-                c.create_text(x + CELL / 2, y + 54,
-                              text="%d$\n%s" % (cell.price, rent_txt),
-                              font=("Arial", 8),
-                              fill="#c92a2a" if self.crisis_active else "#333",
-                              justify="center")
+                c.create_text(x + cs / 2, y + 0.45 * cs, text=cell.name,
+                              font=fnt(8.5, True), width=cs - 18, justify="center")
+                c.create_text(x + cs / 2, y + 0.62 * cs, text="%d$" % cell.price,
+                              font=fnt(9.5, True), fill="#222")
+                c.create_text(x + cs / 2, y + 0.745 * cs,
+                              text="аренда %d$" % self.rent_for(cell),
+                              font=fnt(7.5),
+                              fill="#c92a2a" if self.crisis_active else "#555")
             else:
-                c.create_text(x + CELL / 2, y + 30, text=cell.name,
-                              font=("Arial", 10, "bold"), width=CELL - 10,
+                c.create_text(x + cs / 2, y + 0.36 * cs, text=cell.name,
+                              font=fnt(10, True), width=cs - 16, justify="center")
+                c.create_text(x + cs / 2, y + 0.6 * cs, text=subtitles[cell.kind],
+                              font=fnt(8), fill="#444", width=cs - 16,
                               justify="center")
-                c.create_text(x + CELL / 2, y + 52, text=subtitles[cell.kind],
-                              font=("Arial", 8), fill="#444", justify="center")
 
             # Сокровище
             if self.treasure_pos == cell.index:
-                c.create_oval(x + CELL - 26, y + 6, x + CELL - 6, y + 26,
-                              fill="#ffd43b", outline="#b8860b", width=2)
-                c.create_text(x + CELL - 16, y + 16, text="★",
-                              font=("Arial", 10, "bold"), fill="#7a5c00")
+                c.create_oval(x + 0.7 * cs, y + 0.04 * cs, x + 0.94 * cs,
+                              y + 0.28 * cs, fill="#ffd43b", outline="#b8860b",
+                              width=2)
+                c.create_text(x + 0.82 * cs, y + 0.16 * cs, text="★",
+                              font=fnt(10, True), fill="#7a5c00")
 
         # Фишки игроков (поверх клеток)
+        r = 0.065 * cs
         for i, pl in enumerate(self.players):
             row, col = grid_pos(pl.position)
-            x, y = col * CELL, row * CELL
-            cx = x + CELL / 2 + (-14 if i == 0 else 14)
-            cy = y + CELL - 14
+            x, y = col * cs, row * cs
+            cx = x + cs / 2 + (-0.14 if i == 0 else 0.14) * cs
+            cy = y + 0.88 * cs
             if i == self.current and not self.game_over:
                 # Подсветка текущего игрока
-                c.create_oval(cx - 11, cy - 11, cx + 11, cy + 11,
+                c.create_oval(cx - r - 3, cy - r - 3, cx + r + 3, cy + r + 3,
                               outline="#ffb703", width=3)
-            c.create_oval(cx - 7, cy - 7, cx + 7, cy + 7, fill=pl.color,
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=pl.color,
                           outline="#222", width=1)
 
 
